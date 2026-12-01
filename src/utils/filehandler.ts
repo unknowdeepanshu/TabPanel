@@ -64,9 +64,7 @@ type FileSystemObserverConstructor = new (
 let folderObserver: FileSystemObserverLike | undefined;
 const folderChangeListeners = new Set<(changes: FolderChange[]) => void>();
 
-function subscribeToFolderChanges(
-  listener: (changes: FolderChange[]) => void,
-) {
+function subscribeToFolderChanges(listener: (changes: FolderChange[]) => void) {
   folderChangeListeners.add(listener);
   return () => {
     folderChangeListeners.delete(listener);
@@ -171,10 +169,42 @@ async function observeFolder(): Promise<boolean> {
   folderObserver = observer;
   return true;
 }
+async function checkFolderExits() {
+  const fileHandle = await getHandle<FileSystemFileHandle>("backup-file");
+  const folderHandle =
+    await getHandle<FileSystemDirectoryHandle>("backup-folder");
+
+  if (!fileHandle || !folderHandle) {
+    return undefined;
+  }
+
+  const filePermission = await (
+    fileHandle as FileSystemFileHandle & {
+      queryPermission: (options: {
+        mode: "readwrite";
+      }) => Promise<PermissionState>;
+    }
+  ).queryPermission({ mode: "readwrite" });
+  const folderPermission = await (
+    folderHandle as FileSystemDirectoryHandle & {
+      queryPermission: (options: {
+        mode: "readwrite";
+      }) => Promise<PermissionState>;
+    }
+  ).queryPermission({ mode: "readwrite" });
+
+  if (filePermission !== "granted" || folderPermission !== "granted") {
+    throw new Error("File permission needs to be granted again");
+  }
+
+  const file = await fileHandle.getFile();
+  return { folder: folderHandle.name, file };
+}
 
 export {
   selectBackupFolder,
   UpdateFolder,
   observeFolder,
   subscribeToFolderChanges,
+  checkFolderExits,
 };
