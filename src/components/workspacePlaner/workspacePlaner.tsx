@@ -1,6 +1,5 @@
 import Project from "../project/project";
 import Tabs from "../tab/tab";
-import { Button } from "@src/components/ui/button";
 import { Field } from "@src/components/ui/field";
 import { Input } from "@src/components/ui/input";
 
@@ -60,9 +59,6 @@ export function InputInline() {
     return (
         <Field orientation="horizontal">
             <Input type="search" placeholder="Search..." className="ring-1" />
-            <Button variant="orange" className="">
-                Search
-            </Button>
         </Field>
     );
 }

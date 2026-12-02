@@ -1,5 +1,43 @@
 import { browser } from "wxt/browser";
 import { defineBackground } from "wxt/utils/define-background";
+import {
+  AUTO_SAVE_SETTINGS_KEY,
+  DEFAULT_AUTO_SAVE_SETTINGS,
+  isAutoSaveSettings,
+  type AutoSaveSettings,
+} from "@src/utils/autoSave";
+
+async function getAutoSaveSettings(): Promise<AutoSaveSettings> {
+  const stored = await browser.storage.local.get(AUTO_SAVE_SETTINGS_KEY);
+  const settings = stored[AUTO_SAVE_SETTINGS_KEY];
+
+  if (settings === undefined) {
+    await browser.storage.local.set({
+      [AUTO_SAVE_SETTINGS_KEY]: DEFAULT_AUTO_SAVE_SETTINGS,
+    });
+    return DEFAULT_AUTO_SAVE_SETTINGS;
+  }
+
+  if (!isAutoSaveSettings(settings)) {
+    throw new Error("Stored auto-save settings are invalid.");
+  }
+
+  return settings;
+}
+
+async function syncAutoSaveAlarm(settings: AutoSaveSettings): Promise<void> {
+  if (!settings.enabled) {
+    await browser.alarms.clear("myAlarm");
+    return;
+  }
+
+  const alarm = await browser.alarms.get("myAlarm");
+  if (alarm?.periodInMinutes !== settings.intervalMinutes) {
+    await browser.alarms.create("myAlarm", {
+      periodInMinutes: settings.intervalMinutes,
+    });
+  }
+}
 
 export default defineBackground(() => {
   browser.runtime.onMessage.addListener((message, _sender, sendResponse) => {
@@ -45,6 +83,22 @@ export default defineBackground(() => {
         case "CLOSE_ALL_TABS":
           const close = await browser.windows.remove(message.windowsId);
           return close;
+        case "GET_AUTO_SAVE_SETTINGS": {
+            const settings = await getAutoSaveSettings();
+            await syncAutoSaveAlarm(settings);
+            return { success: true, settings };
+        }
+        case "SET_AUTO_SAVE_SETTINGS": {
+            if (!isAutoSaveSettings(message.settings)) {
+              throw new Error("Invalid auto-save settings.");
+            }
+
+            await browser.storage.local.set({
+              [AUTO_SAVE_SETTINGS_KEY]: message.settings,
+            });
+            await syncAutoSaveAlarm(message.settings);
+            return { success: true, settings: message.settings };
+        }
         default:
           break;
       }
@@ -108,6 +162,19 @@ export default defineBackground(() => {
       .catch(() => {});
   });
 
+  browser.alarms.onAlarm.addListener((alarm) => {
+    if (alarm.name === "myAlarm") {
+      console.log("Auto-save alarm fired:", alarm);
+    }
+  });
+
+  void getAutoSaveSettings()
+    .then(syncAutoSaveAlarm)
+    .catch((error) => {
+      console.error("Failed to initialize auto-save alarm:", error);
+    });
+
+  // open the ifram in crruent browser
   let tabPlanWindowId: number | null = null;
 
   async function openTabPlan() {

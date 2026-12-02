@@ -19,6 +19,8 @@ export default defineConfig({
       "tabs",
       "tabGroups",
       "windows",
+      "alarms",
+      "storage",
     ],
     commands: {
       "toggle-tabplan": {

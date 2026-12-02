@@ -1,42 +1,39 @@
 import type { Project as WorkspaceProject } from "@src/type/workspace";
 import { IconFolderFilled } from "@tabler/icons-react";
-import { Button } from "../ui/button";
 import { Separator } from "../ui/separator";
 import { useAppDispatch } from "@src/store/hook";
 import { useState } from "react";
-import { addProject, renameProject } from "@src/store/workspace/workspaceSlice";
-import { createUniqueId, usedIds } from "@src/utils/creationId";
+import { renameProject } from "@src/store/workspace/workspaceSlice";
 
 interface ProjectProps {
-    workspaceId: number;
+    workspaceId?: number;
     projects: WorkspaceProject[];
     selectedProjectId?: number;
     onProjectSelect: (projectId: number) => void;
 }
 
-function Project({ workspaceId,
+function Project({
     projects,
     selectedProjectId,
     onProjectSelect,
 }: ProjectProps) {
-    const dispatch = useAppDispatch()
-    const handlAaddProject = () => {
-        const id = createUniqueId(usedIds)
-        dispatch(addProject({
-            workspaceId: workspaceId,
-            project: {
-                id,
-                name: "Untitled Project",
-                tabNumber: 0,
-                tabs: []
-            }
-        }))
-    }
+    // const dispatch = useAppDispatch()
+    // const handlAaddProject = () => {
+    //     const id = createUniqueId(usedIds)
+    //     dispatch(addProject({
+    //         workspaceId: workspaceId,
+    //         project: {
+    //             id,
+    //             name: "Untitled Project",
+    //             tabNumber: 0,
+    //             tabs: []
+    //         }
+    //     }))
+    // }
     return (
         <div className="mt-3 flex w-full min-w-0 flex-col">
             <div className="flex w-full items-center justify-between">
                 <IconFolderFilled color="#f97316" width="2rem" height="2rem" />
-                <Button variant="ghost" onClick={handlAaddProject} >Add projects</Button>
             </div>
             <Separator className="bg-black-200/35" />
 

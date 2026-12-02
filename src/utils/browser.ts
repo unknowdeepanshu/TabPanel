@@ -46,3 +46,4 @@ export function useOpenAllTabs() {
   }
   return { openAllTabs, closeAllTabs };
 }
+

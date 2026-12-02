@@ -10,6 +10,13 @@ import { useEffect, useState } from "react";
 import { Separator } from "../ui/separator";
 import { IconFolder } from '@tabler/icons-react';
 import { cn } from "cn";
+import { browser } from "wxt/browser";
+import {
+    AUTO_SAVE_INTERVALS,
+    DEFAULT_AUTO_SAVE_SETTINGS,
+    isAutoSaveSettings,
+    type AutoSaveSettings,
+} from "@src/utils/autoSave";
 
 function describeChange(change: FolderChange) {
     switch (change.type) {
@@ -212,27 +219,122 @@ function FileConnection() {
     );
 }
 function InterverlTIme() {
-    return (<>
+    const [settings, setSettings] = useState(DEFAULT_AUTO_SAVE_SETTINGS);
+    const [isLoading, setIsLoading] = useState(true);
+    const [isUpdating, setIsUpdating] = useState(false);
+    const [errorMessage, setErrorMessage] = useState("");
+
+    useEffect(() => {
+        let isMounted = true;
+
+        browser.runtime
+            .sendMessage({ type: "GET_AUTO_SAVE_SETTINGS" })
+            .then((response) => {
+                if (!response?.success || !isAutoSaveSettings(response.settings)) {
+                    throw new Error(response?.error ?? "Could not load auto-save settings.");
+                }
+                if (isMounted) setSettings(response.settings);
+            })
+            .catch((error) => {
+                if (isMounted) {
+                    setErrorMessage(error instanceof Error ? error.message : String(error));
+                }
+            })
+            .finally(() => {
+                if (isMounted) setIsLoading(false);
+            });
+
+        return () => {
+            isMounted = false;
+        };
+    }, []);
+
+    const updateSettings = async (nextSettings: AutoSaveSettings) => {
+        setIsUpdating(true);
+        setErrorMessage("");
+
+        try {
+            const response = await browser.runtime.sendMessage({
+                type: "SET_AUTO_SAVE_SETTINGS",
+                settings: nextSettings,
+            });
+            if (!response?.success || !isAutoSaveSettings(response.settings)) {
+                throw new Error(response?.error ?? "Could not update auto-save settings.");
+            }
+            setSettings(response.settings);
+        } catch (error) {
+            setErrorMessage(error instanceof Error ? error.message : String(error));
+        } finally {
+            setIsUpdating(false);
+        }
+    };
+
+    return (<><Separator />
+        <div className="flex items-center justify-between">
+            <h2 className="text-[1rem] font-bold text-left">
+                Save automatically
+            </h2>
+
+            <button
+                type="button"
+                aria-pressed={settings.enabled}
+                disabled={isLoading || isUpdating}
+                className={cn(
+                    "flex h-fit w-fit items-center gap-2 rounded-full border px-3 py-1.5 text-sm font-medium",
+                    settings.enabled
+                        ? "border-green-200 bg-green-50 text-green-700"
+                        : "border-red-200 bg-red-50 text-red-700",
+                )}
+                onClick={() => updateSettings({
+                    ...settings,
+                    enabled: !settings.enabled,
+                })}
+            >
+                <span
+                    className={cn(
+                        "h-2 w-2 rounded-full",
+                        settings.enabled ? "bg-green-500" : "bg-red-500",
+                    )}
+                />
+                <span>{settings.enabled ? "ON" : "OFF"}</span>
+            </button>
+        </div>
         <Separator />
         <div className="flex flex-col gap-3">
             <h2 className="text-[1rem] font-bold text-left">
                 Save interval
             </h2>
-            <div className="grid grid-cols-4">
-                <div className="col-span-1 w-full h-auto rounded-3xl p-2 flex justify-center items-center hover:bg-orange-100 hover:text-white">
-                    <span>1 min</span>
-                </div>
-                <div className="col-span-1 w-full h-auto rounded-3xl p-2 flex justify-center items-center hover:bg-orange-100 hover:text-white">
-                    <span>5 min</span>
-                </div>
-                <div className="col-span-1 w-full h-auto rounded-3xl p-2 flex justify-center items-center hover:bg-orange-100 hover:text-white">
-                    <span>10 min</span>
-                </div>
-                <div className="col-span-1 w-full h-auto rounded-3xl p-2 flex justify-center items-center hover:bg-orange-100 hover:text-white">
-                    <span>30 min</span>
-                </div>
+            <div className="grid grid-cols-4 gap-1">
+                {AUTO_SAVE_INTERVALS.map((interval) => {
+                    const isSelected = settings.intervalMinutes === interval;
+                    return (
+                        <button
+                            key={interval}
+                            type="button"
+                            aria-pressed={isSelected}
+                            disabled={isLoading || isUpdating}
+                            className={cn(
+                                "col-span-1 ring-black ring-1 flex text-black h-auto w-full items-center justify-center rounded-3xl p-2",
+                                isSelected
+                                    ? "bg-orange-500 text-white ring-0"
+                                    : "hover:bg-orange-100 hover:text-white",
+                            )}
+                            onClick={() => updateSettings({
+                                ...settings,
+                                intervalMinutes: interval,
+                            })}
+                        >
+                            <span>{interval} min</span>
+                        </button>
+                    );
+                })}
             </div>
         </div>
+        {errorMessage && (
+            <p role="alert" className="text-sm text-red-600">
+                {errorMessage}
+            </p>
+        )}
     </>)
 }
 export { Setting, FileConnection };
