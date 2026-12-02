@@ -46,15 +46,22 @@ const filledWorkspaceData = createAsyncThunk<Workspace[]>(
     }
 
     const workspaceId = createUniqueId(usedIds);
-    const tabsDatas = (response.data ?? []).map((browserWindow) => {
-      const tabs: Tab[] = (browserWindow.tabs ?? []).map((tab) => tab);
+    const tabsDatas = (response.data ?? []).flatMap((browserWindow) => {
+      const browserTabs = [...(browserWindow.tabs ?? [])];
+      const tabPlanIndex = browserTabs.findIndex(
+        (tab) => tab.title === "TabPlan",
+      );
+      if (tabPlanIndex !== -1) browserTabs.splice(tabPlanIndex, 1);
 
-      return {
+      const tabs: Tab[] = browserTabs.map((tab) => tab);
+      if (tabs.length === 0) return [];
+
+      return [{
         id: browserWindow.windowId ?? createUniqueId(usedIds),
         name: "Untitled Project",
         tabNumber: tabs.length,
         tabs,
-      };
+      }];
     });
     return [
       {

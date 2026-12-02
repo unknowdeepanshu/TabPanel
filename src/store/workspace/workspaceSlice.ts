@@ -1,7 +1,7 @@
 import { createSlice } from "@reduxjs/toolkit";
 import type { PayloadAction } from "@reduxjs/toolkit";
 import type { Workspace, Project, WorkspaceState } from "@src/type/workspace";
-import { filledWorkspaceData } from "./thunkapi/workspaceThunk";
+import { filledWorkspaceData } from "./workspaceThunk/workspaceThunk";
 
 const initialState: WorkspaceState = {
   workspaces: [],

@@ -269,7 +269,8 @@ function InterverlTIme() {
         }
     };
 
-    return (<><Separator />
+    return (<>
+        <Separator />
         <div className="flex items-center justify-between">
             <h2 className="text-[1rem] font-bold text-left">
                 Save automatically
