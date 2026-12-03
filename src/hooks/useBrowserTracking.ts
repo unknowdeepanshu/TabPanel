@@ -4,14 +4,38 @@ import {
   removeTab,
   updateTab,
   addProject,
-  removeProject,
+  syncOpenBrowserWindows,
+  handleWindowClosed,
 } from "@src/store/workspace/workspaceSlice";
+import type { Tab } from "@src/type/workspace";
 import { useEffect } from "react";
 import { browser } from "wxt/browser";
 
-export default function useBrowserTrack(workSpaceID?: number) {
+type BrowserWindowData = {
+  windowId?: number;
+  tabs?: Tab[];
+};
+
+type TabDataResponse = {
+  success?: boolean;
+  error?: string;
+  data?: BrowserWindowData[];
+};
+
+export default function useBrowserTrack(
+  workSpaceID?: number,
+  enabled = true,
+) {
   const dispatch = useAppDispatch();
   useEffect(() => {
+    if (!enabled) {
+      return;
+    }
+
+    let active = true;
+    let isSyncing = true;
+    const pendingMessages: any[] = [];
+
     const handleMessage = (message: any) => {
       switch (message.type) {
         case "TAB_CREATED":
@@ -19,6 +43,9 @@ export default function useBrowserTrack(workSpaceID?: number) {
           return dispatch(addTab({ Tab: tab }));
         case "TAB_REMOVED":
           const tabs = message.payload;
+          if (tabs.isWindowClosing) {
+            return dispatch(handleWindowClosed(tabs.windowId));
+          }
           return dispatch(removeTab(tabs));
         case "TAB_UPDATED":
           const Tab = message.payload;
@@ -35,28 +62,58 @@ export default function useBrowserTrack(workSpaceID?: number) {
                 name: "Untitled Project",
                 tabNumber: 0,
                 tabs: [],
+                isSaved: false,
               },
             }),
           );
         case "WINDOW_CLOSED":
-          const windowClosed = message.payload;
-          // console.log("This is window close", windowClosed);
-          if (workSpaceID === undefined) return;
-          return dispatch(
-            removeProject({
-              workspaceId: workSpaceID,
-              projectId: windowClosed,
-            }),
-          );
+          return dispatch(handleWindowClosed(message.payload));
         default:
           break;
       }
     };
 
-    browser.runtime.onMessage.addListener(handleMessage);
+    const queueOrHandleMessage = (message: any) => {
+      if (isSyncing) {
+        pendingMessages.push(message);
+      } else {
+        handleMessage(message);
+      }
+    };
+
+    browser.runtime.onMessage.addListener(queueOrHandleMessage);
+
+    void browser.runtime
+      .sendMessage({ type: "GET_TAB_DATA" })
+      .then((response: TabDataResponse) => {
+        if (!response?.success) {
+          throw new Error(response?.error ?? "Unable to retrieve browser tabs.");
+        }
+        if (workSpaceID !== undefined) {
+          dispatch(
+            syncOpenBrowserWindows({
+              workspaceId: workSpaceID,
+              windows: response.data ?? [],
+            }),
+          );
+        }
+      })
+      .catch((error) => {
+        console.error("Unable to synchronize open browser windows:", error);
+      })
+      .finally(() => {
+        if (!active) {
+          return;
+        }
+        isSyncing = false;
+        for (const message of pendingMessages) {
+          handleMessage(message);
+        }
+      });
 
     return () => {
-      browser.runtime.onMessage.removeListener(handleMessage);
+      active = false;
+      browser.runtime.onMessage.removeListener(queueOrHandleMessage);
     };
-  }, [dispatch, workSpaceID]);
+  }, [dispatch, workSpaceID, enabled]);
 }

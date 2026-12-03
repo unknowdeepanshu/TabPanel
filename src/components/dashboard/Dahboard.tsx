@@ -25,14 +25,24 @@ export default function Page() {
   const [projectId, setProjectId] = useState<number>();
   const [tabId, setTabId] = useState<number>();
   const data = useAppSelector((state) => state.workspace);
-  const settings = useAppSelector((state) => state.setting.autoSave);
+  const settings = useAppSelector((state) => state.setting);
   const workspaceData = useAppSelector((state) => state.workspace);
   const workspace = workspaceData.workspaces.find(
     (item) => item.id === workspaceId,
   );
-  useSaveAlrams(data, settings)
+  const trackingWorkspaceId = Number.isFinite(workspaceId)
+    ? workspaceId
+    : data.activeWorkspaceId ?? undefined;
+  useSaveAlrams(
+    data,
+    settings,
+    settings.initialized && settings.autoSave.enabled,
+  )
   const projects = workspace?.projects ?? [];
-  useBrowserTrack(workspaceId)
+  useBrowserTrack(
+    trackingWorkspaceId,
+    settings.initialized && settings.trackBrowser,
+  )
   useEffect(() => {
     browser.runtime
       .sendMessage("session")

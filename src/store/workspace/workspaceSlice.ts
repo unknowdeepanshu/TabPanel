@@ -1,6 +1,6 @@
 import { createSlice } from "@reduxjs/toolkit";
 import type { PayloadAction } from "@reduxjs/toolkit";
-import type { Workspace, Project, WorkspaceState } from "@src/type/workspace";
+import type { Tab, Workspace, Project, WorkspaceState } from "@src/type/workspace";
 import { filledWorkspaceData } from "./workspaceThunk/workspaceThunk";
 
 const initialState: WorkspaceState = {
@@ -132,6 +132,35 @@ export const workspaceSlice = createSlice({
         );
       }
     },
+    saveProject: (
+      state,
+      action: PayloadAction<{ workspaceId: number; projectId: number }>,
+    ) => {
+      const workspace = state.workspaces.find(
+        (item) => item.id === action.payload.workspaceId,
+      );
+      const project = workspace?.projects.find(
+        (item) => item.id === action.payload.projectId,
+      );
+      if (project) {
+        project.isSaved = true;
+      }
+    },
+    handleWindowClosed: (state, action: PayloadAction<number>) => {
+      for (const workspace of state.workspaces) {
+        const project = workspace.projects.find(
+          (item) => item.id === action.payload,
+        );
+        if (
+          project &&
+          (project.isSaved !== true || (project.tabs?.length ?? 0) === 0)
+        ) {
+          workspace.projects = workspace.projects.filter(
+            (item) => item.id !== action.payload,
+          );
+        }
+      }
+    },
     updateProject: (
       state,
       action: PayloadAction<{
@@ -156,25 +185,89 @@ export const workspaceSlice = createSlice({
             ...action.payload.project,
           };
 
+          workspace.projects[projectIndex] = updatedProject;
           workspace.projects = workspace.projects.filter(
             (project, index) =>
               index === projectIndex ||
-              project.id !== action.payload.project.id,
+              project.id !== updatedProject.id,
           );
-
-          const updatedProjectIndex = workspace.projects.findIndex(
-            (project) => project.id === action.payload.projectId,
-          );
-
-          if (updatedProjectIndex !== -1) {
-            workspace.projects[updatedProjectIndex] = updatedProject;
-          }
         }
       }
     },
     // tabs methods
     addTab: (state, action: PayloadAction<{ Tab: any }>) => {
       upsertWorkspaceTab(state, action.payload.Tab);
+    },
+    syncOpenBrowserWindows: (
+      state,
+      action: PayloadAction<{
+        workspaceId: number;
+        windows: Array<{ windowId?: number; tabs?: Tab[] }>;
+      }>,
+    ) => {
+      const workspace = state.workspaces.find(
+        (item) => item.id === action.payload.workspaceId,
+      );
+      if (!workspace) {
+        return;
+      }
+
+      const openWindowIds = new Set(
+        action.payload.windows.flatMap((windowData) =>
+          typeof windowData.windowId === "number" ? [windowData.windowId] : [],
+        ),
+      );
+
+      for (const windowData of action.payload.windows) {
+        const windowId = windowData.windowId;
+        if (typeof windowId !== "number") {
+          continue;
+        }
+
+        const allTabs = windowData.tabs ?? [];
+        const tabs = allTabs.filter(
+          (tab) =>
+            tab?.title !== "TabPlan" &&
+            typeof tab?.id === "number" &&
+            tab.windowId === windowId,
+        );
+        if (allTabs.length > 0 && tabs.length === 0) {
+          continue;
+        }
+
+        let project = state.workspaces
+          .flatMap((item) => item.projects)
+          .find((item) => item.id === windowId);
+        if (!project) {
+          workspace.projects.push({
+            id: windowId,
+            name: "Untitled Project",
+            tabNumber: 0,
+            tabs: [],
+            isSaved: false,
+          });
+          project = state.workspaces
+            .flatMap((item) => item.projects)
+            .find((item) => item.id === windowId);
+        }
+        if (!project) {
+          continue;
+        }
+
+        project.tabs = [];
+        for (const tab of tabs) {
+          upsertWorkspaceTab(state, tab);
+        }
+        project.tabNumber = project.tabs?.length ?? 0;
+      }
+
+      for (const candidateWorkspace of state.workspaces) {
+        candidateWorkspace.projects = candidateWorkspace.projects.filter(
+          (project) =>
+            openWindowIds.has(project.id) ||
+            (project.isSaved === true && (project.tabs?.length ?? 0) > 0),
+        );
+      }
     },
     removeTab: (
       state,
@@ -198,8 +291,8 @@ export const workspaceSlice = createSlice({
   },
   extraReducers: (builder) => {
     builder.addCase(filledWorkspaceData.fulfilled, (state, action) => {
-      state.workspaces = action.payload;
-      state.activeWorkspaceId = action.payload[0]?.id ?? null;
+      state.workspaces = action.payload.workspaces;
+      state.activeWorkspaceId = action.payload.activeWorkspaceId;
     });
   },
 });
@@ -210,9 +303,12 @@ export const {
   renameWorkspace,
   addProject,
   removeProject,
+  saveProject,
+  handleWindowClosed,
   renameProject,
   updateProject,
   addTab,
+  syncOpenBrowserWindows,
   removeTab,
   updateTab,
 } = workspaceSlice.actions;

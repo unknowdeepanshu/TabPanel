@@ -18,6 +18,12 @@ import {
 import { IconDownloadFilled, IconExternalLink, IconSquareX } from '@tabler/icons-react';
 import { Delete02Icon } from "@hugeicons/core-free-icons"
 import { useOpenAllTabs } from '@src/utils/browser';
+import { useAppDispatch, useAppSelector } from "@src/store/hook";
+import {
+    removeProject,
+    saveProject,
+} from "@src/store/workspace/workspaceSlice";
+import { checkFolderExits, UpdateFolder } from "@src/utils/filehandler";
 
 
 interface TabsProps {
@@ -32,16 +38,120 @@ interface TabsProps {
 function Tabs({ workspaceId, tabs, selectedTabId, onTabSelect, ProjectTitle, selectedProjectId }: TabsProps) {
     const { isMobile } = useSidebar()
     const { openAllTabs, closeAllTabs } = useOpenAllTabs()
+    const dispatch = useAppDispatch()
+    const workspaceState = useAppSelector((state) => state.workspace)
+    const settings = useAppSelector((state) => state.setting)
+    const [projectActionError, setProjectActionError] = useState("")
+    const [isProjectActionRunning, setIsProjectActionRunning] = useState(false)
+    const selectedProject = workspaceState.workspaces
+        .find((workspace) => workspace.id === workspaceId)
+        ?.projects.find((project) => project.id === selectedProjectId)
+
     const handleTabOpen = () => {
-        const windowId = tabs[0]?.windowId
-        if (windowId === undefined || workspaceId === undefined || selectedProjectId === undefined) return
-        const TabUrls = tabs.map((tab) => (tab.url))
-        openAllTabs({ workspaceId, urls: TabUrls, windowsId: windowId, projectId: selectedProjectId })
+        if (workspaceId === undefined || selectedProjectId === undefined) return
+        const TabUrls = tabs
+            .map((tab) => tab.url)
+            .filter((url): url is string => typeof url === "string")
+        void openAllTabs({
+            workspaceId,
+            urls: TabUrls,
+            windowsId: selectedProjectId,
+            projectId: selectedProjectId,
+        }).catch((error) => {
+            setProjectActionError(
+                error instanceof Error ? error.message : String(error),
+            )
+        })
     }
     const handleTabClose = () => {
-        const windowId = tabs[0]?.windowId
-        if (windowId === undefined || workspaceId === undefined || selectedProjectId === undefined) return
-        closeAllTabs(windowId)
+        if (selectedProjectId === undefined) return
+        void closeAllTabs(selectedProjectId).catch((error) => {
+            setProjectActionError(
+                error instanceof Error ? error.message : String(error),
+            )
+        })
+    }
+
+    const handleProjectSave = async () => {
+        if (
+            workspaceId === undefined ||
+            selectedProjectId === undefined ||
+            !selectedProject
+        ) {
+            return
+        }
+
+        setProjectActionError("")
+        setIsProjectActionRunning(true)
+        try {
+            if (!(await checkFolderExits())) {
+                throw new Error("Connect a backup file before saving a project.");
+            }
+
+            const savedWorkspaceState = {
+                ...workspaceState,
+                workspaces: workspaceState.workspaces.map((workspace) =>
+                    workspace.id === workspaceId
+                        ? {
+                            ...workspace,
+                            projects: workspace.projects.map((project) =>
+                                project.id === selectedProjectId
+                                    ? { ...project, isSaved: true }
+                                    : project,
+                            ),
+                        }
+                        : workspace,
+                ),
+            };
+            await UpdateFolder(savedWorkspaceState, {
+                autoSave: settings.autoSave,
+                trackBrowser: settings.trackBrowser,
+            });
+            dispatch(saveProject({ workspaceId, projectId: selectedProjectId }));
+        } catch (error) {
+            setProjectActionError(
+                error instanceof Error ? error.message : String(error),
+            )
+        } finally {
+            setIsProjectActionRunning(false)
+        }
+    }
+
+    const handleProjectDelete = async () => {
+        if (workspaceId === undefined || selectedProjectId === undefined) return
+
+        setProjectActionError("")
+        setIsProjectActionRunning(true)
+        try {
+            await closeAllTabs(selectedProjectId)
+            dispatch(removeProject({ workspaceId, projectId: selectedProjectId }))
+            const connectedFile = await checkFolderExits()
+            if (connectedFile) {
+                const updatedWorkspaceState = {
+                    ...workspaceState,
+                    workspaces: workspaceState.workspaces.map((workspace) =>
+                        workspace.id === workspaceId
+                            ? {
+                                ...workspace,
+                                projects: workspace.projects.filter(
+                                    (project) => project.id !== selectedProjectId,
+                                ),
+                            }
+                            : workspace,
+                    ),
+                }
+                await UpdateFolder(updatedWorkspaceState, {
+                    autoSave: settings.autoSave,
+                    trackBrowser: settings.trackBrowser,
+                })
+            }
+        } catch (error) {
+            setProjectActionError(
+                error instanceof Error ? error.message : String(error),
+            )
+        } finally {
+            setIsProjectActionRunning(false)
+        }
     }
     return (<>
         <div className='flex w-auto flex-col p-2 rounded-2xl'>
@@ -69,22 +179,41 @@ function Tabs({ workspaceId, tabs, selectedTabId, onTabSelect, ProjectTitle, sel
                         align={isMobile ? "end" : "start"}
                     >
                         <DropdownMenuSeparator />
-                        {/* <DropdownMenuItem variant="default">
+                        <DropdownMenuItem
+                            disabled={
+                                isProjectActionRunning ||
+                                !selectedProject ||
+                                tabs.length === 0
+                            }
+                            onClick={handleProjectSave}
+                            variant="default"
+                        >
                             <IconDownloadFilled />
-                            <span>Save Projects </span>
-                        </DropdownMenuItem> */}
-                        <DropdownMenuItem onClick={handleTabOpen} variant="default">
+                            <span>{selectedProject?.isSaved ? "Save Project Again" : "Save Project"}</span>
+                        </DropdownMenuItem>
+                        <DropdownMenuItem
+                            disabled={isProjectActionRunning || !selectedProject}
+                            onClick={handleTabOpen}
+                            variant="default"
+                        >
                             <IconExternalLink />
                             <span>Open all Tabs</span>
                         </DropdownMenuItem>
-                        <DropdownMenuItem onClick={handleTabClose}>
+                        <DropdownMenuItem
+                            disabled={isProjectActionRunning || !selectedProject}
+                            onClick={handleTabClose}
+                        >
                             <IconSquareX />
                             <span>Close all Tabs</span>
                         </DropdownMenuItem>
-                        {/* <DropdownMenuItem variant="destructive">
+                        <DropdownMenuItem
+                            disabled={isProjectActionRunning || !selectedProject}
+                            onClick={handleProjectDelete}
+                            variant="destructive"
+                        >
                             <HugeiconsIcon icon={Delete02Icon} strokeWidth={2} />
-                            <span>Delete Project</span>
-                        </DropdownMenuItem> */}
+                            <span>Delete Project &amp; Close Window</span>
+                        </DropdownMenuItem>
                     </DropdownMenuContent>
                 </DropdownMenu>
             </div>
@@ -99,6 +228,11 @@ function Tabs({ workspaceId, tabs, selectedTabId, onTabSelect, ProjectTitle, sel
                     />
                 ))}
             </div>
+            {projectActionError && (
+                <p role="alert" className="mt-2 text-sm text-red-600">
+                    {projectActionError}
+                </p>
+            )}
         </div>
 
     </>);

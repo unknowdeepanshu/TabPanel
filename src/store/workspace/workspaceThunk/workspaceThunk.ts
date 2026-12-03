@@ -1,5 +1,6 @@
 import { createAsyncThunk } from "@reduxjs/toolkit";
-import type { Tab, Workspace } from "@src/type/workspace";
+import type { Project, Tab, Workspace, WorkspaceState } from "@src/type/workspace";
+import { readBackupData } from "@src/utils/filehandler";
 import { createUniqueId, usedIds } from "@src/utils/creationId";
 
 type BrowserTab = {
@@ -20,9 +21,104 @@ type TabDataResponse = {
   data?: BrowserWindow[];
 };
 
-const filledWorkspaceData = createAsyncThunk<Workspace[]>(
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isProject(value: unknown): value is Project {
+  return (
+    isRecord(value) &&
+    typeof value.id === "number" &&
+    typeof value.tabNumber === "number" &&
+    (value.tabs === undefined || Array.isArray(value.tabs)) &&
+    (value.isSaved === undefined || typeof value.isSaved === "boolean")
+  );
+}
+
+function isWorkspace(value: unknown): value is Workspace {
+  return (
+    isRecord(value) &&
+    typeof value.id === "number" &&
+    typeof value.workspaceName === "string" &&
+    Array.isArray(value.projects) &&
+    value.projects.every(isProject)
+  );
+}
+
+function markLegacyProjectsAsSaved(workspaces: Workspace[]): Workspace[] {
+  return workspaces.map((workspace) => ({
+    ...workspace,
+    projects: workspace.projects.map((project) => ({
+      ...project,
+      isSaved: project.isSaved ?? true,
+    })),
+  }));
+}
+
+function restoreWorkspaceState(data: unknown): WorkspaceState | undefined {
+  if (
+    Array.isArray(data) &&
+    data.length > 0 &&
+    data.every(isWorkspace)
+  ) {
+    const workspaces = markLegacyProjectsAsSaved(data);
+    return {
+      workspaces,
+      activeWorkspaceId: workspaces[0].id,
+    };
+  }
+
+  if (
+    !isRecord(data) ||
+    !Array.isArray(data.workspaces) ||
+    data.workspaces.length === 0 ||
+    !data.workspaces.every(isWorkspace)
+  ) {
+    return undefined;
+  }
+
+  const workspaces = markLegacyProjectsAsSaved(data.workspaces);
+  const activeWorkspaceId =
+    typeof data.activeWorkspaceId === "number" &&
+    workspaces.some(
+      (workspace) => workspace.id === data.activeWorkspaceId,
+    )
+      ? data.activeWorkspaceId
+      : workspaces[0].id;
+
+  return {
+    workspaces,
+    activeWorkspaceId,
+  };
+}
+
+const filledWorkspaceData = createAsyncThunk<WorkspaceState, boolean>(
   "workspace/fillWorkspaceData",
-  async function (): Promise<Workspace[]> {
+  async function (trackBrowser): Promise<WorkspaceState> {
+    try {
+      const restoredState = restoreWorkspaceState(await readBackupData());
+      if (restoredState) {
+        return restoredState;
+      }
+    } catch (error) {
+      console.error("Unable to load workspace data from backup file:", error);
+    }
+
+    if (!trackBrowser) {
+      const workspaceId = createUniqueId(usedIds);
+      return {
+        workspaces: [
+          {
+            id: workspaceId,
+            workspaceName: "Untitled workspace",
+            projects: [],
+            res: null,
+          },
+        ],
+        activeWorkspaceId: workspaceId,
+      };
+    }
+
     const response = await new Promise<TabDataResponse>((resolve, reject) => {
       if (typeof chrome === "undefined" || !chrome.runtime?.sendMessage) {
         reject(new Error("Chrome runtime messaging is unavailable."));
@@ -61,16 +157,20 @@ const filledWorkspaceData = createAsyncThunk<Workspace[]>(
         name: "Untitled Project",
         tabNumber: tabs.length,
         tabs,
+        isSaved: false,
       }];
     });
-    return [
-      {
-        id: workspaceId,
-        workspaceName: "Untitled workspace",
-        projects: tabsDatas,
-        res: response,
-      },
-    ];
+    return {
+      workspaces: [
+        {
+          id: workspaceId,
+          workspaceName: "Untitled workspace",
+          projects: tabsDatas,
+          res: response,
+        },
+      ],
+      activeWorkspaceId: workspaceId,
+    };
   },
 );
 

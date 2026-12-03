@@ -1,4 +1,4 @@
-import type { AutoSaveSettings } from "./autoSave";
+import type { UserSettings } from "./autoSave";
 
 //web api indexdb api
 let DB_NAME = "tabplan-db";
@@ -112,12 +112,9 @@ async function readBackupDocument(
   return document;
 }
 
-async function readBackupSettings(): Promise<unknown> {
-  const fileHandle = await getHandle<FileSystemFileHandle>("backup-file");
-  if (!fileHandle) {
-    return undefined;
-  }
-
+async function assertBackupPermission(
+  fileHandle: FileSystemFileHandle,
+): Promise<void> {
   const permission = await (
     fileHandle as FileSystemFileHandle & {
       queryPermission: (options: {
@@ -129,9 +126,28 @@ async function readBackupSettings(): Promise<unknown> {
   if (permission !== "granted") {
     throw new Error("File permission needs to be granted again");
   }
+}
 
+async function readBackupSettings(): Promise<unknown> {
+  const fileHandle = await getHandle<FileSystemFileHandle>("backup-file");
+  if (!fileHandle) {
+    return undefined;
+  }
+
+  await assertBackupPermission(fileHandle);
   const document = await readBackupDocument(fileHandle);
   return document.setting;
+}
+
+async function readBackupData(): Promise<unknown> {
+  const fileHandle = await getHandle<FileSystemFileHandle>("backup-file");
+  if (!fileHandle) {
+    return undefined;
+  }
+
+  await assertBackupPermission(fileHandle);
+  const document = await readBackupDocument(fileHandle);
+  return document.data;
 }
 
 async function selectBackupFolder() {
@@ -168,7 +184,7 @@ let folderWriteQueue: Promise<void> = Promise.resolve();
 
 async function UpdateFolder(
   data?: unknown,
-  settings?: AutoSaveSettings,
+  settings?: UserSettings,
 ): Promise<void> {
   const write = folderWriteQueue.then(async () => {
     const fileHandle = await getHandle<FileSystemFileHandle>("backup-file");
@@ -177,18 +193,7 @@ async function UpdateFolder(
       throw new Error("No backup file selected");
     }
 
-    const permission = await (
-      fileHandle as FileSystemFileHandle & {
-        queryPermission: (options: {
-          mode: "readwrite";
-        }) => Promise<PermissionState>;
-      }
-    ).queryPermission({ mode: "readwrite" });
-
-    if (permission !== "granted") {
-      throw new Error("File permission needs to be granted again");
-    }
-
+    await assertBackupPermission(fileHandle);
     const previousDocument = await readBackupDocument(fileHandle);
     const backupDocument = {
       ...previousDocument,
@@ -287,6 +292,7 @@ export {
   selectBackupFolder,
   UpdateFolder,
   readBackupSettings,
+  readBackupData,
   observeFolder,
   subscribeToFolderChanges,
   checkFolderExits,

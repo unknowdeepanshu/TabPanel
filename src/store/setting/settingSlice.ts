@@ -1,26 +1,29 @@
 import { createSlice, type PayloadAction } from "@reduxjs/toolkit";
 import {
-  DEFAULT_AUTO_SAVE_SETTINGS,
-  type AutoSaveSettings,
+  DEFAULT_USER_SETTINGS,
+  type UserSettings,
 } from "@src/utils/autoSave";
 
-type SettingState = {
-  autoSave: AutoSaveSettings;
+export type SettingState = UserSettings & {
+  initialized: boolean;
 };
 
 const initialState: SettingState = {
-  autoSave: DEFAULT_AUTO_SAVE_SETTINGS,
+  ...DEFAULT_USER_SETTINGS,
+  initialized: false,
 };
 
 const settingSlice = createSlice({
   name: "setting",
   initialState,
   reducers: {
-    setAutoSaveSettings: (state, action: PayloadAction<AutoSaveSettings>) => {
-      state.autoSave = action.payload;
+    setUserSettings: (state, action: PayloadAction<UserSettings>) => {
+      state.autoSave = action.payload.autoSave;
+      state.trackBrowser = action.payload.trackBrowser;
+      state.initialized = true;
     },
   },
 });
 
-export const { setAutoSaveSettings } = settingSlice.actions;
+export const { setUserSettings } = settingSlice.actions;
 export default settingSlice.reducer;

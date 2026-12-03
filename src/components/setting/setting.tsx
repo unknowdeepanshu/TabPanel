@@ -14,33 +14,59 @@ import { cn } from "cn";
 import { browser } from "wxt/browser";
 import {
     AUTO_SAVE_INTERVALS,
-    isAutoSaveSettings,
-    type AutoSaveSettings,
+    AUTO_SAVE_SETTINGS_KEY,
+    BROWSER_TRACKING_KEY,
+    isUserSettings,
+    normalizeUserSettings,
+    type UserSettings,
 } from "@src/utils/autoSave";
 import { useAppDispatch, useAppSelector } from "@src/store/hook";
-import { setAutoSaveSettings } from "@src/store/setting/settingSlice";
+import { setUserSettings } from "@src/store/setting/settingSlice";
 
-async function loadStoredAutoSaveSettings(): Promise<AutoSaveSettings> {
+async function loadStoredUserSettings(): Promise<UserSettings> {
     const response = await browser.runtime.sendMessage({
-        type: "GET_AUTO_SAVE_SETTINGS",
+        type: "GET_USER_SETTINGS",
     });
-    if (!response?.success || !isAutoSaveSettings(response.settings)) {
-        throw new Error(response?.error ?? "Could not load auto-save settings.");
+    if (!response?.success || !isUserSettings(response.settings)) {
+        throw new Error(response?.error ?? "Could not load user settings.");
+    }
+    if (response.warning) {
+        console.warn(response.warning);
     }
     return response.settings;
 }
 
-async function persistAutoSaveSettings(
-    settings: AutoSaveSettings,
-): Promise<AutoSaveSettings> {
-    const response = await browser.runtime.sendMessage({
-        type: "SET_AUTO_SAVE_SETTINGS",
-        settings,
+async function persistUserSettings(
+    settings: UserSettings,
+): Promise<{ settings: UserSettings; warning?: string }> {
+    await browser.storage.local.set({
+        [AUTO_SAVE_SETTINGS_KEY]: settings.autoSave,
+        [BROWSER_TRACKING_KEY]: settings.trackBrowser,
     });
-    if (!response?.success || !isAutoSaveSettings(response.settings)) {
-        throw new Error(response?.error ?? "Could not update auto-save settings.");
+
+    try {
+        const response = await browser.runtime.sendMessage({
+            type: "SET_USER_SETTINGS",
+            settings,
+        });
+        if (!response?.success) {
+            return {
+                settings,
+                warning:
+                    response?.error ??
+                    "Settings were saved, but the background could not sync them.",
+            };
+        }
+        if (response.warning) {
+            return { settings, warning: response.warning };
+        }
+    } catch (error) {
+        return {
+            settings,
+            warning: `Settings were saved, but the background could not sync them: ${error instanceof Error ? error.message : String(error)}`,
+        };
     }
-    return response.settings;
+    return { settings };
 }
 
 function describeChange(change: FolderChange) {
@@ -145,15 +171,20 @@ function FileConnection() {
             setChanges([]);
             setFolderName(name);
 
-            const fileSettings = await readBackupSettings();
-            let settings: AutoSaveSettings;
-            if (isAutoSaveSettings(fileSettings)) {
-                settings = await persistAutoSaveSettings(fileSettings);
-            } else {
-                settings = await loadStoredAutoSaveSettings();
+            const storedSettings = await loadStoredUserSettings();
+            const fileValue = await readBackupSettings();
+            const fileSettings = normalizeUserSettings(fileValue, storedSettings);
+            const persisted = fileSettings
+                ? await persistUserSettings(fileSettings)
+                : undefined;
+            const settings = persisted?.settings ?? storedSettings;
+            if (persisted?.warning) {
+                setErrorMessage(persisted.warning);
+            }
+            if (!isUserSettings(fileValue)) {
                 await UpdateFolder(undefined, settings);
             }
-            dispatch(setAutoSaveSettings(settings));
+            dispatch(setUserSettings(settings));
 
             const isMonitoring = await observeFolder();
             setMonitoring(isMonitoring);
@@ -255,66 +286,82 @@ function FileConnection() {
 }
 function InterverlTIme() {
     const dispatch = useAppDispatch();
-    const settings = useAppSelector((state) => state.setting.autoSave);
+    const settings = useAppSelector((state) => state.setting);
     const [isLoading, setIsLoading] = useState(true);
     const [isUpdating, setIsUpdating] = useState(false);
     const [errorMessage, setErrorMessage] = useState("");
 
     useEffect(() => {
+        if (!settings.initialized) {
+            return;
+        }
+
         let isMounted = true;
 
-        loadStoredAutoSaveSettings()
-            .then(async (storedSettings) => {
-                let settings = storedSettings;
-                try {
-                    if (await checkFolderExits()) {
-                        const fileSettings = await readBackupSettings();
-                        if (isAutoSaveSettings(fileSettings)) {
-                            settings = await persistAutoSaveSettings(fileSettings);
-                        } else {
-                            await UpdateFolder(undefined, settings);
-                        }
-                    }
-                } catch (error) {
-                    if (isMounted) {
-                        setErrorMessage(
-                            `Settings loaded locally, but the backup file could not be synced: ${error instanceof Error ? error.message : String(error)}`,
-                        );
+        const syncBackupSettings = async () => {
+            const currentSettings: UserSettings = {
+                autoSave: settings.autoSave,
+                trackBrowser: settings.trackBrowser,
+            };
+            try {
+                if (await checkFolderExits()) {
+                    const fileValue = await readBackupSettings();
+                    const backupSettingsAreStale =
+                        !isUserSettings(fileValue) ||
+                        fileValue.autoSave.enabled !== currentSettings.autoSave.enabled ||
+                        fileValue.autoSave.intervalMinutes !== currentSettings.autoSave.intervalMinutes ||
+                        fileValue.trackBrowser !== currentSettings.trackBrowser;
+                    if (backupSettingsAreStale) {
+                        await UpdateFolder(undefined, currentSettings);
                     }
                 }
-                if (isMounted) dispatch(setAutoSaveSettings(settings));
-            })
-            .catch((error) => {
+            } catch (error) {
                 if (isMounted) {
-                    setErrorMessage(error instanceof Error ? error.message : String(error));
+                    setErrorMessage(
+                        `Settings loaded locally, but the backup file could not be synced: ${error instanceof Error ? error.message : String(error)}`,
+                    );
                 }
-            })
-            .finally(() => {
-                if (isMounted) setIsLoading(false);
-            });
+            }
+
+            if (isMounted) {
+                setIsLoading(false);
+            }
+        };
+
+        void syncBackupSettings();
 
         return () => {
             isMounted = false;
         };
-    }, [dispatch]);
+    }, [dispatch, settings.initialized]);
 
-    const updateSettings = async (nextSettings: AutoSaveSettings) => {
+    const updateSettings = async (nextSettings: UserSettings) => {
         setIsUpdating(true);
         setErrorMessage("");
+        const previousSettings: UserSettings = {
+            autoSave: settings.autoSave,
+            trackBrowser: settings.trackBrowser,
+        };
+        dispatch(setUserSettings(nextSettings));
 
         try {
-            const settings = await persistAutoSaveSettings(nextSettings);
-            dispatch(setAutoSaveSettings(settings));
-            if (await checkFolderExits()) {
-                try {
-                    await UpdateFolder(undefined, settings);
-                } catch (error) {
-                    setErrorMessage(
-                        `Settings were saved locally, but the backup file could not be updated: ${error instanceof Error ? error.message : String(error)}`,
-                    );
+            const persisted = await persistUserSettings(nextSettings);
+            const savedSettings = persisted.settings;
+            dispatch(setUserSettings(savedSettings));
+            if (persisted.warning) {
+                setErrorMessage(persisted.warning);
+            }
+            try {
+                if (await checkFolderExits()) {
+                    await UpdateFolder(undefined, savedSettings);
                 }
+            } catch (error) {
+                setErrorMessage(
+                    `Settings were saved locally, but the backup file could not be updated: ${error instanceof Error ? error.message : String(error)}`,
+                );
             }
         } catch (error) {
+            dispatch(setUserSettings(previousSettings));
             setErrorMessage(error instanceof Error ? error.message : String(error));
         } finally {
             setIsUpdating(false);
@@ -324,32 +371,69 @@ function InterverlTIme() {
     return (<>
         <Separator />
         <div className="flex items-center justify-between">
+            <div>
+                <h2 className="text-[1rem] font-bold text-left">
+                    Track browser tabs and windows
+                </h2>
+                <p className="text-sm text-gray-600">
+                    Keep workspace data in sync with browser activity.
+                </p>
+            </div>
+            <button
+                type="button"
+                aria-pressed={settings.trackBrowser}
+                disabled={!settings.initialized || isLoading || isUpdating}
+                className={cn(
+                    "flex h-fit w-fit items-center gap-2 rounded-full border px-3 py-1.5 text-sm font-medium",
+                    settings.trackBrowser
+                        ? "border-green-200 bg-green-50 text-green-700"
+                        : "border-red-200 bg-red-50 text-red-700",
+                )}
+                onClick={() => updateSettings({
+                    ...settings,
+                    trackBrowser: !settings.trackBrowser,
+                })}
+            >
+                <span
+                    className={cn(
+                        "h-2 w-2 rounded-full",
+                        settings.trackBrowser ? "bg-green-500" : "bg-red-500",
+                    )}
+                />
+                <span>{settings.trackBrowser ? "ON" : "OFF"}</span>
+            </button>
+        </div>
+        <Separator />
+        <div className="flex items-center justify-between">
             <h2 className="text-[1rem] font-bold text-left">
                 Save automatically
             </h2>
 
             <button
                 type="button"
-                aria-pressed={settings.enabled}
-                disabled={isLoading || isUpdating}
+                aria-pressed={settings.autoSave.enabled}
+                disabled={!settings.initialized || isLoading || isUpdating}
                 className={cn(
                     "flex h-fit w-fit items-center gap-2 rounded-full border px-3 py-1.5 text-sm font-medium",
-                    settings.enabled
+                    settings.autoSave.enabled
                         ? "border-green-200 bg-green-50 text-green-700"
                         : "border-red-200 bg-red-50 text-red-700",
                 )}
                 onClick={() => updateSettings({
                     ...settings,
-                    enabled: !settings.enabled,
+                    autoSave: {
+                        ...settings.autoSave,
+                        enabled: !settings.autoSave.enabled,
+                    },
                 })}
             >
                 <span
                     className={cn(
                         "h-2 w-2 rounded-full",
-                        settings.enabled ? "bg-green-500" : "bg-red-500",
+                        settings.autoSave.enabled ? "bg-green-500" : "bg-red-500",
                     )}
                 />
-                <span>{settings.enabled ? "ON" : "OFF"}</span>
+                <span>{settings.autoSave.enabled ? "ON" : "OFF"}</span>
             </button>
         </div>
         <Separator />
@@ -359,13 +443,13 @@ function InterverlTIme() {
             </h2>
             <div className="grid grid-cols-4 gap-1">
                 {AUTO_SAVE_INTERVALS.map((interval) => {
-                    const isSelected = settings.intervalMinutes === interval;
+                    const isSelected = settings.autoSave.intervalMinutes === interval;
                     return (
                         <button
                             key={interval}
                             type="button"
                             aria-pressed={isSelected}
-                            disabled={isLoading || isUpdating}
+                            disabled={!settings.initialized || isLoading || isUpdating}
                             className={cn(
                                 "col-span-1 ring-black ring-1 flex text-black h-auto w-full items-center justify-center rounded-3xl p-2",
                                 isSelected
@@ -374,7 +458,10 @@ function InterverlTIme() {
                             )}
                             onClick={() => updateSettings({
                                 ...settings,
-                                intervalMinutes: interval,
+                                autoSave: {
+                                    ...settings.autoSave,
+                                    intervalMinutes: interval,
+                                },
                             })}
                         >
                             <span>{interval} min</span>
@@ -383,6 +470,7 @@ function InterverlTIme() {
                 })}
             </div>
         </div>
+
         {errorMessage && (
             <p role="alert" className="text-sm text-red-600">
                 {errorMessage}

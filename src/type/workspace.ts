@@ -5,6 +5,7 @@ type Project = {
   name?: string;
   tabNumber: number;
   tabs?: Tab[];
+  isSaved?: boolean;
 };
 
 type Workspace = {
