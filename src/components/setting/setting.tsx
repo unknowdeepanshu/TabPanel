@@ -3,6 +3,7 @@ import {
     selectBackupFolder,
     subscribeToFolderChanges,
     UpdateFolder,
+    readBackupSettings,
     type FolderChange,
     checkFolderExits
 } from "@src/utils/filehandler";
@@ -13,10 +14,34 @@ import { cn } from "cn";
 import { browser } from "wxt/browser";
 import {
     AUTO_SAVE_INTERVALS,
-    DEFAULT_AUTO_SAVE_SETTINGS,
     isAutoSaveSettings,
     type AutoSaveSettings,
 } from "@src/utils/autoSave";
+import { useAppDispatch, useAppSelector } from "@src/store/hook";
+import { setAutoSaveSettings } from "@src/store/setting/settingSlice";
+
+async function loadStoredAutoSaveSettings(): Promise<AutoSaveSettings> {
+    const response = await browser.runtime.sendMessage({
+        type: "GET_AUTO_SAVE_SETTINGS",
+    });
+    if (!response?.success || !isAutoSaveSettings(response.settings)) {
+        throw new Error(response?.error ?? "Could not load auto-save settings.");
+    }
+    return response.settings;
+}
+
+async function persistAutoSaveSettings(
+    settings: AutoSaveSettings,
+): Promise<AutoSaveSettings> {
+    const response = await browser.runtime.sendMessage({
+        type: "SET_AUTO_SAVE_SETTINGS",
+        settings,
+    });
+    if (!response?.success || !isAutoSaveSettings(response.settings)) {
+        throw new Error(response?.error ?? "Could not update auto-save settings.");
+    }
+    return response.settings;
+}
 
 function describeChange(change: FolderChange) {
     switch (change.type) {
@@ -49,6 +74,7 @@ function Setting() {
 }
 
 function FileConnection() {
+    const dispatch = useAppDispatch();
     const [folderName, setFolderName] = useState("");
     const [monitoring, setMonitoring] = useState(false);
     const [monitorMessage, setMonitorMessage] = useState("");
@@ -118,7 +144,16 @@ function FileConnection() {
             const name = await selectBackupFolder();
             setChanges([]);
             setFolderName(name);
-            await UpdateFolder();
+
+            const fileSettings = await readBackupSettings();
+            let settings: AutoSaveSettings;
+            if (isAutoSaveSettings(fileSettings)) {
+                settings = await persistAutoSaveSettings(fileSettings);
+            } else {
+                settings = await loadStoredAutoSaveSettings();
+                await UpdateFolder(undefined, settings);
+            }
+            dispatch(setAutoSaveSettings(settings));
 
             const isMonitoring = await observeFolder();
             setMonitoring(isMonitoring);
@@ -219,7 +254,8 @@ function FileConnection() {
     );
 }
 function InterverlTIme() {
-    const [settings, setSettings] = useState(DEFAULT_AUTO_SAVE_SETTINGS);
+    const dispatch = useAppDispatch();
+    const settings = useAppSelector((state) => state.setting.autoSave);
     const [isLoading, setIsLoading] = useState(true);
     const [isUpdating, setIsUpdating] = useState(false);
     const [errorMessage, setErrorMessage] = useState("");
@@ -227,13 +263,26 @@ function InterverlTIme() {
     useEffect(() => {
         let isMounted = true;
 
-        browser.runtime
-            .sendMessage({ type: "GET_AUTO_SAVE_SETTINGS" })
-            .then((response) => {
-                if (!response?.success || !isAutoSaveSettings(response.settings)) {
-                    throw new Error(response?.error ?? "Could not load auto-save settings.");
+        loadStoredAutoSaveSettings()
+            .then(async (storedSettings) => {
+                let settings = storedSettings;
+                try {
+                    if (await checkFolderExits()) {
+                        const fileSettings = await readBackupSettings();
+                        if (isAutoSaveSettings(fileSettings)) {
+                            settings = await persistAutoSaveSettings(fileSettings);
+                        } else {
+                            await UpdateFolder(undefined, settings);
+                        }
+                    }
+                } catch (error) {
+                    if (isMounted) {
+                        setErrorMessage(
+                            `Settings loaded locally, but the backup file could not be synced: ${error instanceof Error ? error.message : String(error)}`,
+                        );
+                    }
                 }
-                if (isMounted) setSettings(response.settings);
+                if (isMounted) dispatch(setAutoSaveSettings(settings));
             })
             .catch((error) => {
                 if (isMounted) {
@@ -247,21 +296,24 @@ function InterverlTIme() {
         return () => {
             isMounted = false;
         };
-    }, []);
+    }, [dispatch]);
 
     const updateSettings = async (nextSettings: AutoSaveSettings) => {
         setIsUpdating(true);
         setErrorMessage("");
 
         try {
-            const response = await browser.runtime.sendMessage({
-                type: "SET_AUTO_SAVE_SETTINGS",
-                settings: nextSettings,
-            });
-            if (!response?.success || !isAutoSaveSettings(response.settings)) {
-                throw new Error(response?.error ?? "Could not update auto-save settings.");
+            const settings = await persistAutoSaveSettings(nextSettings);
+            dispatch(setAutoSaveSettings(settings));
+            if (await checkFolderExits()) {
+                try {
+                    await UpdateFolder(undefined, settings);
+                } catch (error) {
+                    setErrorMessage(
+                        `Settings were saved locally, but the backup file could not be updated: ${error instanceof Error ? error.message : String(error)}`,
+                    );
+                }
             }
-            setSettings(response.settings);
         } catch (error) {
             setErrorMessage(error instanceof Error ? error.message : String(error));
         } finally {

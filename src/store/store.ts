@@ -1,9 +1,14 @@
 import { configureStore } from "@reduxjs/toolkit";
 import iframDarkModeReducer from "./iframeDarkmode/darkmodeSlice";
+import settingReducer from "./setting/settingSlice";
 import workspaceReducer from "./workspace/workspaceSlice";
 
 export const store = configureStore({
-  reducer: { mode: iframDarkModeReducer, workspace: workspaceReducer },
+  reducer: {
+    mode: iframDarkModeReducer,
+    setting: settingReducer,
+    workspace: workspaceReducer,
+  },
 });
 
 // Infer the `RootState` and `AppDispatch` types from the store itself

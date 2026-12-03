@@ -7,6 +7,7 @@ import { browser } from "wxt/browser";
 import { WorkspacePlanner } from "../workspacePlaner/workspacePlaner";
 import useBrowserTrack from "@src/hooks/useBrowserTracking";
 import { Setting } from "../setting/setting";
+import { useSaveAlrams } from "@src/utils/browser";
 
 export function CardDemo() {
   return (
@@ -23,10 +24,13 @@ export default function Page() {
   const [workspaceId, setWorkspaceId] = useState<number>();
   const [projectId, setProjectId] = useState<number>();
   const [tabId, setTabId] = useState<number>();
+  const data = useAppSelector((state) => state.workspace);
+  const settings = useAppSelector((state) => state.setting.autoSave);
   const workspaceData = useAppSelector((state) => state.workspace);
   const workspace = workspaceData.workspaces.find(
     (item) => item.id === workspaceId,
   );
+  useSaveAlrams(data, settings)
   const projects = workspace?.projects ?? [];
   useBrowserTrack(workspaceId)
   useEffect(() => {

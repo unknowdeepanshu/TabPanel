@@ -204,7 +204,6 @@ export const workspaceSlice = createSlice({
       project.tabNumber = project.tabs.length;
     },
   },
-
   extraReducers: (builder) => {
     builder.addCase(filledWorkspaceData.fulfilled, (state, action) => {
       state.workspaces = action.payload;

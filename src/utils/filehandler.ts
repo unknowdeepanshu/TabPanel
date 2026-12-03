@@ -1,3 +1,5 @@
+import type { AutoSaveSettings } from "./autoSave";
+
 //web api indexdb api
 let DB_NAME = "tabplan-db";
 let STORE_NAME = "file_handler";
@@ -70,6 +72,67 @@ function subscribeToFolderChanges(listener: (changes: FolderChange[]) => void) {
     folderChangeListeners.delete(listener);
   };
 }
+async function checkFileExists(
+  dirHandle: FileSystemDirectoryHandle,
+  fileName: string,
+): Promise<FileSystemFileHandle | undefined> {
+  try {
+    // Do NOT pass { create: true }, or it will create the file if missing
+    return await dirHandle.getFileHandle(fileName);
+  } catch (error) {
+    if (
+      error &&
+      typeof error === "object" &&
+      "name" in error &&
+      error.name === "NotFoundError"
+    ) {
+      return undefined;
+    }
+    // Re-throw unexpected errors (e.g., PermissionDeniedError, TypeMismatchError)
+    throw error;
+  }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+async function readBackupDocument(
+  fileHandle: FileSystemFileHandle,
+): Promise<Record<string, unknown>> {
+  const contents = await (await fileHandle.getFile()).text();
+  if (!contents.trim()) {
+    return {};
+  }
+
+  const document: unknown = JSON.parse(contents);
+  if (!isRecord(document)) {
+    throw new Error("Backup file must contain a JSON object.");
+  }
+  return document;
+}
+
+async function readBackupSettings(): Promise<unknown> {
+  const fileHandle = await getHandle<FileSystemFileHandle>("backup-file");
+  if (!fileHandle) {
+    return undefined;
+  }
+
+  const permission = await (
+    fileHandle as FileSystemFileHandle & {
+      queryPermission: (options: {
+        mode: "readwrite";
+      }) => Promise<PermissionState>;
+    }
+  ).queryPermission({ mode: "readwrite" });
+
+  if (permission !== "granted") {
+    throw new Error("File permission needs to be granted again");
+  }
+
+  const document = await readBackupDocument(fileHandle);
+  return document.setting;
+}
 
 async function selectBackupFolder() {
   const directoryHandle = await (
@@ -83,17 +146,31 @@ async function selectBackupFolder() {
   });
 
   await saveHandle("backup-folder", directoryHandle);
+  const existingFile = await checkFileExists(
+    directoryHandle,
+    "TablePlanerData.json",
+  );
+  if (existingFile) {
+    await saveHandle("backup-file", existingFile);
+    return existingFile.name;
+  }
 
   const fileHandle = await directoryHandle.getFileHandle(
     "TablePlanerData.json",
     { create: true },
   );
-
   await saveHandle("backup-file", fileHandle);
+  await UpdateFolder();
   return directoryHandle.name;
 }
-async function UpdateFolder() {
-  try {
+
+let folderWriteQueue: Promise<void> = Promise.resolve();
+
+async function UpdateFolder(
+  data?: unknown,
+  settings?: AutoSaveSettings,
+): Promise<void> {
+  const write = folderWriteQueue.then(async () => {
     const fileHandle = await getHandle<FileSystemFileHandle>("backup-file");
 
     if (!fileHandle) {
@@ -111,23 +188,28 @@ async function UpdateFolder() {
     if (permission !== "granted") {
       throw new Error("File permission needs to be granted again");
     }
+
+    const previousDocument = await readBackupDocument(fileHandle);
+    const backupDocument = {
+      ...previousDocument,
+      project: previousDocument.project ?? "TabPlaner",
+      data:
+        data !== undefined
+          ? data
+          : previousDocument.data ?? [],
+      setting:
+        settings !== undefined
+          ? settings
+          : previousDocument.setting ?? [],
+      createdAt: previousDocument.createdAt ?? new Date().toISOString(),
+    };
+
     const writable = await fileHandle.createWritable();
-    writable.write(
-      JSON.stringify(
-        {
-          project: "TabPlaner",
-          data: [],
-          setting: [],
-          createdAt: new Date().toISOString(),
-        },
-        null,
-        2,
-      ),
-    );
+    await writable.write(JSON.stringify(backupDocument, null, 2));
     await writable.close();
-  } catch (error) {
-    console.error("got error in files handler", error);
-  }
+  });
+  folderWriteQueue = write.catch(() => undefined);
+  await write;
 }
 
 async function observeFolder(): Promise<boolean> {
@@ -204,6 +286,7 @@ async function checkFolderExits() {
 export {
   selectBackupFolder,
   UpdateFolder,
+  readBackupSettings,
   observeFolder,
   subscribeToFolderChanges,
   checkFolderExits,

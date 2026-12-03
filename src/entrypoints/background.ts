@@ -84,20 +84,20 @@ export default defineBackground(() => {
           const close = await browser.windows.remove(message.windowsId);
           return close;
         case "GET_AUTO_SAVE_SETTINGS": {
-            const settings = await getAutoSaveSettings();
-            await syncAutoSaveAlarm(settings);
-            return { success: true, settings };
+          const settings = await getAutoSaveSettings();
+          await syncAutoSaveAlarm(settings);
+          return { success: true, settings };
         }
         case "SET_AUTO_SAVE_SETTINGS": {
-            if (!isAutoSaveSettings(message.settings)) {
-              throw new Error("Invalid auto-save settings.");
-            }
+          if (!isAutoSaveSettings(message.settings)) {
+            throw new Error("Invalid auto-save settings.");
+          }
 
-            await browser.storage.local.set({
-              [AUTO_SAVE_SETTINGS_KEY]: message.settings,
-            });
-            await syncAutoSaveAlarm(message.settings);
-            return { success: true, settings: message.settings };
+          await browser.storage.local.set({
+            [AUTO_SAVE_SETTINGS_KEY]: message.settings,
+          });
+          await syncAutoSaveAlarm(message.settings);
+          return { success: true, settings: message.settings };
         }
         default:
           break;
@@ -164,6 +164,9 @@ export default defineBackground(() => {
 
   browser.alarms.onAlarm.addListener((alarm) => {
     if (alarm.name === "myAlarm") {
+      browser.runtime.sendMessage({
+        type: "myAlarm",
+      });
       console.log("Auto-save alarm fired:", alarm);
     }
   });
