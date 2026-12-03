@@ -144,6 +144,19 @@ export default defineBackground(() => {
       })
       .catch(() => {});
   });
+  browser.tabs.onAttached.addListener((tabId) => {
+    void browser.tabs
+      .get(tabId)
+      .then((tab) =>
+        browser.runtime.sendMessage({
+          type: "TAB_UPDATED",
+          payload: tab,
+        }),
+      )
+      .catch((error) => {
+        console.error("Unable to sync moved tab:", error);
+      });
+  });
   // tracking browser windows
   browser.windows.onCreated.addListener((window) => {
     browser.runtime

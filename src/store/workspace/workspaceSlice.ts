@@ -8,6 +8,49 @@ const initialState: WorkspaceState = {
   activeWorkspaceId: null,
 };
 
+function upsertWorkspaceTab(state: WorkspaceState, tab: Tab) {
+  if (typeof tab.id !== "number" || typeof tab.windowId !== "number") {
+    console.error("Ignoring browser tab without a numeric id or windowId:", tab);
+    return;
+  }
+
+  const projects = state.workspaces.flatMap((workspace) => workspace.projects);
+  const project = projects.find((item) => item.id === tab.windowId);
+  if (!project) {
+    console.error("Unable to find project for browser window:", tab.windowId);
+    return;
+  }
+
+  for (const candidate of projects) {
+    if (candidate === project || !candidate.tabs) {
+      continue;
+    }
+
+    candidate.tabs = candidate.tabs.filter(
+      (existingTab) => existingTab.id !== tab.id,
+    );
+    candidate.tabNumber = candidate.tabs.length;
+  }
+
+  project.tabs ??= [];
+  const existingIndex = project.tabs.findIndex(
+    (existingTab) => existingTab.id === tab.id,
+  );
+  if (existingIndex === -1) {
+    project.tabs.push(tab);
+  } else {
+    project.tabs = project.tabs.filter(
+      (existingTab, index) =>
+        existingTab.id !== tab.id || index === existingIndex,
+    );
+    const updatedIndex = project.tabs.findIndex(
+      (existingTab) => existingTab.id === tab.id,
+    );
+    project.tabs[updatedIndex] = tab;
+  }
+  project.tabNumber = project.tabs.length;
+}
+
 export const workspaceSlice = createSlice({
   name: "workspace",
   initialState,
@@ -131,77 +174,26 @@ export const workspaceSlice = createSlice({
     },
     // tabs methods
     addTab: (state, action: PayloadAction<{ Tab: any }>) => {
-      const project = state.workspaces
-        .flatMap((workspace) => workspace.projects)
-        .find((project) => project.id === action.payload.Tab.windowId);
-      if (!project) {
-        console.error(
-          "Unable to find project for browser window:",
-          action.payload.Tab.windowId,
-        );
-        return;
-      }
-
-      const tabId = action.payload.Tab.id;
-      if (
-        typeof tabId === "number" &&
-        project.tabs?.some((tab) => tab.id === tabId)
-      ) {
-        return;
-      }
-
-      project.tabs ??= [];
-      project.tabs.push(action.payload.Tab);
-      project.tabNumber = project.tabs.length;
+      upsertWorkspaceTab(state, action.payload.Tab);
     },
     removeTab: (
       state,
       action: PayloadAction<{ tabId: number; windowId: number }>,
     ) => {
-      const project = state.workspaces
-        .flatMap((workspace) => workspace.projects)
-        .find((project) => project.id === action.payload.windowId);
-      if (!project) {
-        console.error(
-          "Unable to find project for browser window:",
-          action.payload.windowId,
-        );
-        return;
-      }
       const tabId = action.payload.tabId;
-      if (typeof tabId === "number" && project.tabs) {
-        project.tabs = project.tabs.filter((tab) => tab.id !== tabId);
-        project.tabNumber = project.tabs.length;
+      if (typeof tabId === "number") {
+        for (const project of state.workspaces.flatMap(
+          (workspace) => workspace.projects,
+        )) {
+          if (project.tabs) {
+            project.tabs = project.tabs.filter((tab) => tab.id !== tabId);
+            project.tabNumber = project.tabs.length;
+          }
+        }
       }
     },
     updateTab: (state, action: PayloadAction<{ Tab: any }>) => {
-      const project = state.workspaces
-        .flatMap((workspace) => workspace.projects)
-        .find((project) => project.id === action.payload.Tab.windowId);
-      if (!project) {
-        console.error(
-          "Unable to find project for browser window:",
-          action.payload.Tab.windowId,
-        );
-        return;
-      }
-
-      const tabId = action.payload.Tab.id;
-      project.tabs ??= [];
-
-      if (typeof tabId === "number") {
-        const existingIndex = project.tabs.findIndex((tab) => tab.id === tabId);
-
-        if (existingIndex !== -1) {
-          project.tabs[existingIndex] = action.payload.Tab;
-        } else {
-          project.tabs.push(action.payload.Tab);
-        }
-      } else {
-        project.tabs.push(action.payload.Tab);
-      }
-
-      project.tabNumber = project.tabs.length;
+      upsertWorkspaceTab(state, action.payload.Tab);
     },
   },
   extraReducers: (builder) => {

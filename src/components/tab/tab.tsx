@@ -69,10 +69,10 @@ function Tabs({ workspaceId, tabs, selectedTabId, onTabSelect, ProjectTitle, sel
                         align={isMobile ? "end" : "start"}
                     >
                         <DropdownMenuSeparator />
-                        <DropdownMenuItem variant="default">
+                        {/* <DropdownMenuItem variant="default">
                             <IconDownloadFilled />
-                            <span>Save session </span>
-                        </DropdownMenuItem>
+                            <span>Save Projects </span>
+                        </DropdownMenuItem> */}
                         <DropdownMenuItem onClick={handleTabOpen} variant="default">
                             <IconExternalLink />
                             <span>Open all Tabs</span>
@@ -80,10 +80,11 @@ function Tabs({ workspaceId, tabs, selectedTabId, onTabSelect, ProjectTitle, sel
                         <DropdownMenuItem onClick={handleTabClose}>
                             <IconSquareX />
                             <span>Close all Tabs</span>
-                        </DropdownMenuItem> <DropdownMenuItem variant="destructive">
+                        </DropdownMenuItem>
+                        {/* <DropdownMenuItem variant="destructive">
                             <HugeiconsIcon icon={Delete02Icon} strokeWidth={2} />
                             <span>Delete Project</span>
-                        </DropdownMenuItem>
+                        </DropdownMenuItem> */}
                     </DropdownMenuContent>
                 </DropdownMenu>
             </div>
