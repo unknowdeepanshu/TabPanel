@@ -151,10 +151,7 @@ export const workspaceSlice = createSlice({
         const project = workspace.projects.find(
           (item) => item.id === action.payload,
         );
-        if (
-          project &&
-          (project.isSaved !== true || (project.tabs?.length ?? 0) === 0)
-        ) {
+        if (project && project.isSaved !== true) {
           workspace.projects = workspace.projects.filter(
             (item) => item.id !== action.payload,
           );
@@ -265,7 +262,7 @@ export const workspaceSlice = createSlice({
         candidateWorkspace.projects = candidateWorkspace.projects.filter(
           (project) =>
             openWindowIds.has(project.id) ||
-            (project.isSaved === true && (project.tabs?.length ?? 0) > 0),
+            project.isSaved === true,
         );
       }
     },
